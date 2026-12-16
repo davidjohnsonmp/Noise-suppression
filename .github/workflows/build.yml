@@ -1,0 +1,216 @@
+name: Build macOS installer
+
+# Every push to the main branch builds a universal (Apple silicon and Intel) .pkg
+# and puts it on the Releases page under "Noise Suppression (latest build)". Pushing a tag
+# such as v1.0.0 makes a permanent release instead.
+#
+# GitHub only runs this file from .github/workflows at the top of the repository.
+# The rest of the project may sit at the top or in a subfolder of any name.
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      test_apple_silicon:
+        description: Also test on Apple silicon. It can wait a long time for a runner.
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    # Apple silicon runners are often unavailable, and a job can fail without running a
+    # step. This Intel one still builds both architectures, but tests only the Intel one.
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      # The project lands in a subfolder when the folder itself is uploaded, rather than
+      # what's inside it. Every later step works from the top, so copy it up to there,
+      # whatever the subfolder is called. This has to stay in this file: if this file
+      # was moved to the top by hand, nothing else came with it.
+      - name: Bring the project to the top
+        run: |
+          if [[ -f CMakeLists.txt && -f packaging/macos/build_pkg.sh ]]; then
+            echo "The project is at the top of the repository."
+            exit 0
+          fi
+          found="$(find . -path ./.git -prune -o -type f -path '*/packaging/macos/build_pkg.sh' -print | head -n 1)"
+          if [[ -z "${found}" ]]; then
+            echo "::error::packaging/macos/build_pkg.sh isn't anywhere in this repository. Upload the whole project."
+            exit 1
+          fi
+          project="$(dirname "$(dirname "$(dirname "${found}")")")"
+          echo "The project is in '${project}'. Copying it to the top."
+          cp -R "${project}/." .
+
+      # The one step that has to work. Everything after it is allowed to report a
+      # problem without taking the installer away.
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build the AU and VST3
+        run: cmake --build build --target NoiseSuppression_All --parallel
+
+      - name: Make the installer
+        env:
+          APPLE_APP_IDENTITY: ${{ secrets.APPLE_APP_IDENTITY }}
+          APPLE_INSTALLER_IDENTITY: ${{ secrets.APPLE_INSTALLER_IDENTITY }}
+          APPLE_CERTIFICATES_P12: ${{ secrets.APPLE_CERTIFICATES_P12 }}
+          APPLE_CERTIFICATES_PASSWORD: ${{ secrets.APPLE_CERTIFICATES_PASSWORD }}
+          APPLE_NOTARY_ID: ${{ secrets.APPLE_NOTARY_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: bash packaging/macos/build_pkg.sh build dist
+
+      - name: Keep the installer with this run
+        uses: actions/upload-artifact@v7
+        with:
+          name: NoiseSuppression-macOS-installer
+          path: dist/*.pkg
+          if-no-files-found: error
+
+      - name: Run the tests
+        id: tests
+        continue-on-error: true
+        run: |
+          cmake --build build --target ns_engine_tests ns_plugin_tests --parallel
+          ctest --test-dir build --output-on-failure --timeout 900
+
+      - name: Install the package on this machine
+        id: install
+        continue-on-error: true
+        run: |
+          sudo installer -pkg dist/*.pkg -target /
+          test -d "/Library/Audio/Plug-Ins/Components/Noise Suppression.component"
+          test -d "/Library/Audio/Plug-Ins/VST3/Noise Suppression.vst3"
+          lipo "/Library/Audio/Plug-Ins/Components/Noise Suppression.component/Contents/MacOS/Noise Suppression" -verify_arch arm64 x86_64
+          lipo "/Library/Audio/Plug-Ins/VST3/Noise Suppression.vst3/Contents/MacOS/Noise Suppression" -verify_arch arm64 x86_64
+
+      - name: Validate the Audio Unit with auval
+        id: auval
+        continue-on-error: true
+        run: |
+          sudo killall -9 AudioComponentRegistrar || true
+          auval -a | grep -i -E 'hicc|noise sup' || true
+          auval -strict -v aufx NSup Hicc
+
+      - name: Validate with pluginval
+        id: pluginval
+        continue-on-error: true
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          for plugin in "/Library/Audio/Plug-Ins/VST3/Noise Suppression.vst3" "/Library/Audio/Plug-Ins/Components/Noise Suppression.component"; do
+            pluginval.app/Contents/MacOS/pluginval --strictness-level 10 --validate-in-process --timeout-ms 300000 "$plugin"
+          done
+
+      - name: Publish on the Releases page
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TESTS: ${{ steps.tests.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          AUVAL: ${{ steps.auval.outcome }}
+          PLUGINVAL: ${{ steps.pluginval.outcome }}
+        run: |
+          notes="Built from ${GITHUB_SHA}. Tests: ${TESTS}. Package install: ${INSTALL}. auval: ${AUVAL}. pluginval: ${PLUGINVAL}."
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            gh release create "${GITHUB_REF_NAME}" dist/*.pkg --title "Noise Suppression ${GITHUB_REF_NAME}" --notes "${notes}"
+          else
+            gh release delete latest --yes --cleanup-tag || true
+            gh release create latest dist/*.pkg --prerelease --target "${GITHUB_SHA}" \
+              --title "Noise Suppression (latest build)" --notes "${notes}"
+          fi
+
+      - name: Report
+        if: always()
+        env:
+          TESTS: ${{ steps.tests.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          AUVAL: ${{ steps.auval.outcome }}
+          PLUGINVAL: ${{ steps.pluginval.outcome }}
+        run: |
+          {
+            echo "## Noise Suppression"
+            echo
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| Tests | ${TESTS} |"
+            echo "| Package install | ${INSTALL} |"
+            echo "| auval | ${AUVAL} |"
+            echo "| pluginval | ${PLUGINVAL} |"
+            echo
+            echo "The installer is on the Releases page and under Artifacts on this run."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          # The installer is out either way, but a failed check should show as a
+          # red run so it doesn't go unnoticed.
+          for result in "${TESTS}" "${INSTALL}" "${AUVAL}" "${PLUGINVAL}"; do
+            if [[ "${result}" != "success" ]]; then
+              exit 1
+            fi
+          done
+
+  # Run by hand: Actions > Build macOS installer > Run workflow, then tick the box. The
+  # installer is already out by now, so this can't hold it up or take it away.
+  apple-silicon:
+    if: github.event_name == 'workflow_dispatch' && inputs.test_apple_silicon
+    needs: macos
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+
+      # The project lands in a subfolder when the folder itself is uploaded, rather than
+      # what's inside it. Every later step works from the top, so copy it up to there,
+      # whatever the subfolder is called. This has to stay in this file: if this file
+      # was moved to the top by hand, nothing else came with it.
+      - name: Bring the project to the top
+        run: |
+          if [[ -f CMakeLists.txt && -f packaging/macos/build_pkg.sh ]]; then
+            echo "The project is at the top of the repository."
+            exit 0
+          fi
+          found="$(find . -path ./.git -prune -o -type f -path '*/packaging/macos/build_pkg.sh' -print | head -n 1)"
+          if [[ -z "${found}" ]]; then
+            echo "::error::packaging/macos/build_pkg.sh isn't anywhere in this repository. Upload the whole project."
+            exit 1
+          fi
+          project="$(dirname "$(dirname "$(dirname "${found}")")")"
+          echo "The project is in '${project}'. Copying it to the top."
+          cp -R "${project}/." .
+
+      - name: Run the engine tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNS_BUILD_PLUGIN=OFF
+          cmake --build build --target ns_engine_tests --parallel
+          ctest --test-dir build --output-on-failure --timeout 900
+
+      - name: Get the installer
+        uses: actions/download-artifact@v8
+        with:
+          name: NoiseSuppression-macOS-installer
+          path: dist
+
+      - name: Install the package
+        run: |
+          sudo installer -pkg dist/*.pkg -target /
+          lipo "/Library/Audio/Plug-Ins/Components/Noise Suppression.component/Contents/MacOS/Noise Suppression" -verify_arch arm64
+          lipo "/Library/Audio/Plug-Ins/VST3/Noise Suppression.vst3/Contents/MacOS/Noise Suppression" -verify_arch arm64
+
+      - name: Validate the Audio Unit with auval
+        run: |
+          sudo killall -9 AudioComponentRegistrar || true
+          auval -strict -v aufx NSup Hicc
