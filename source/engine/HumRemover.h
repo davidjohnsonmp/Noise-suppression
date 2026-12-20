@@ -10,13 +10,15 @@
 // frequencies stays where it is.
 #pragma once
 
-#include "Fft.h"
+#include <hiccup/Fft.h>
 
 #include <complex>
 #include <vector>
 
 namespace ns
 {
+using hiccup::SplitFft;
+
 struct HumPrint
 {
     float frequency = 0.0f;

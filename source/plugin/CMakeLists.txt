@@ -36,9 +36,7 @@ juce_add_plugin(NoiseSuppression
     VST3_CATEGORIES Fx Restoration
     AU_MAIN_TYPE kAudioUnitType_Effect)
 
-juce_add_binary_data(NsAssets
-    NAMESPACE NsData
-    SOURCES assets/Face-Regular.ttf assets/Face-Bold.ttf)
+hiccup_add_fonts(NsAssets NAMESPACE NsData)
 
 target_sources(NoiseSuppression PRIVATE PluginProcessor.cpp PluginEditor.cpp)
 

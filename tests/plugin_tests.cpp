@@ -5,7 +5,7 @@
 //   ns_plugin_tests snapshot <folder> [recording.wav]   also renders the window to PNG files
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
-#include "../tools/WavFile.h"
+#include <hiccup/WavFile.h>
 
 #include <cstdio>
 #include <random>
@@ -207,8 +207,8 @@ int main (int argc, char** argv)
         }
         auto a = noisy (14.0, 2);
         double rate = 48000.0;
-        ns_tools::Audio file;
-        if (argc > 3 && ns_tools::readWav (argv[3], file))
+        hiccup::wav::Audio file;
+        if (argc > 3 && hiccup::wav::readWav (argv[3], file))
         {
             rate = file.rate;
             a.setSize (2, (int) file.samples[0].size());
