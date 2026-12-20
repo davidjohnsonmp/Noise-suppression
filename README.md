@@ -45,4 +45,6 @@ It isn't signed with a paid Apple Developer ID, so macOS stops it the first time
 
 `source/engine` is plain C++ with no framework: `Declicker` (linear prediction, then least-squares interpolation), `HumRemover` (phase-locked harmonic model, median over 3 s), `SteadyNoise` (noise picture from a low quantile of 11 s, log-spectral gain with look-ahead), `RoomEcho` (decay model learnt from how sounds stop) and `Engine`, which chains them. `noise-suppression-render in.wav out.wav` runs it on a file.
 
-The code is under the GNU AGPL v3, as the free JUCE licence requires. The typeface is based on Josefin Sans, under the SIL Open Font License (`source/plugin/assets/OFL.txt`).
+The FFT, the WAV helpers, the typeface and the installer script come from [hiccup-core](https://github.com/davidjohnsonmp/hiccup-core), which every Hiccup Audio plug-in shares. CMake fetches it at the commit pinned in `CMakeLists.txt`. To try changes to it, configure with `-DFETCHCONTENT_SOURCE_DIR_HICCUP_CORE=/path/to/hiccup-core`.
+
+The code is under the GNU AGPL v3, as the free JUCE licence requires. The typeface is based on Josefin Sans, under the SIL Open Font License (`fonts/OFL.txt` in hiccup-core).

@@ -9,13 +9,16 @@
 // isn't clipped and stray sparkles in the noise aren't mistaken for voice.
 #pragma once
 
-#include "Fft.h"
+#include <hiccup/Fft.h>
+
 #include "RoomEcho.h"
 
 #include <vector>
 
 namespace ns
 {
+using hiccup::SplitFft;
+
 class SteadyNoise
 {
 public:

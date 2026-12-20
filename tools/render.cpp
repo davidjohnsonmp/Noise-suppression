@@ -1,13 +1,13 @@
 // noise-suppression-render in.wav out.wav [hiss dB] [hum] [crackle] [protect] [passes] [noise only] [echo]
 #include "../source/engine/Engine.h"
-#include "WavFile.h"
+#include <hiccup/WavFile.h>
 #include <chrono>
 #include <cstdlib>
 
 int main (int argc, char** argv)
 {
-    ns_tools::Audio audio;
-    if (argc < 3 || ! ns_tools::readWav (argv[1], audio))
+    hiccup::wav::Audio audio;
+    if (argc < 3 || ! hiccup::wav::readWav (argv[1], audio))
         return std::fprintf (stderr, "usage: render in.wav out.wav [hiss] [hum] [crackle] [protect] [passes] [noise only] [echo]\n"), 1;
     const auto arg = [&] (int i, double d) { return argc > i ? std::atof (argv[i]) : d; };
     ns::Settings s;
@@ -22,7 +22,7 @@ int main (int argc, char** argv)
     const int ch = std::min (2, audio.channels);
     e.prepare (audio.rate, ch);
     const size_t len = audio.samples[0].size(), lat = (size_t) e.latency();
-    ns_tools::Audio out { audio.rate, ch, {} };
+    hiccup::wav::Audio out { audio.rate, ch, {} };
     const auto t0 = std::chrono::steady_clock::now();
     int repairs = 0;
     double worst = 0.0;
@@ -45,7 +45,7 @@ int main (int argc, char** argv)
     const double took = std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count();
     for (auto& v : out.samples)
         v.erase (v.begin(), v.begin() + (long) lat);
-    ns_tools::writeWav (argv[2], out);
+    hiccup::wav::writeWav (argv[2], out);
     std::printf ("room %.2f (%.0f dB, %.2f dB/frame), ", e.steadyNoise().roomEcho().strength(), e.steadyNoise().roomEcho().room().left[4], e.steadyNoise().roomEcho().room().fade[4]);
     std::printf ("hum %.3f Hz, repairs %d, cpu %.2f%%, worst block %.2f ms, latency %.1f ms\n", e.humRemover().currentFrequency(), repairs,
                  100.0 * took / (passes * (double) (len + lat) / audio.rate), worst * 1000.0, 1000.0 * (double) lat / audio.rate);
